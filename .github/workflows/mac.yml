@@ -1,0 +1,67 @@
+name: mac
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: "A TrybalLite-Mac.zip to launch and screenshot (optional)"
+        required: false
+        default: ""
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the window app (Apple Silicon and Intel)
+        run: |
+          set -e
+          swiftc -O -target arm64-apple-macos11 -o win-arm64 mac/TrybalLiteWindow.swift
+          swiftc -O -target x86_64-apple-macos11 -o win-x64 mac/TrybalLiteWindow.swift
+          lipo -create win-arm64 win-x64 -output TrybalLiteWindow
+          codesign -s - -f TrybalLiteWindow
+          lipo -info TrybalLiteWindow
+          codesign -dv TrybalLiteWindow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrybalLiteWindow
+          path: TrybalLiteWindow
+  test:
+    if: ${{ inputs.zip_url != '' }}
+    runs-on: macos-14
+    steps:
+      - name: Download, check and open the app
+        run: |
+          set -x
+          mkdir -p t && cd t
+          curl -sSL -o app.zip "${{ inputs.zip_url }}"
+          ditto -x -k app.zip .
+          ls -la "Trybal Lite.app/Contents/MacOS"
+          codesign --verify --deep --strict -v "Trybal Lite.app" || true
+          spctl -a -vv "Trybal Lite.app" || true
+          plutil -p "Trybal Lite.app/Contents/Info.plist"
+          open "Trybal Lite.app"
+          sleep 30
+          mkdir -p ../out
+          screencapture -x ../out/screen1.png || true
+          osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true' || true
+          lsappinfo list | grep -i -A3 trybal || true
+          ps aux | grep -i -E "trybal|chrome" | grep -v grep || true
+          cat "$HOME/Library/Application Support/TrybalLite/log.txt" || true
+          cat "$HOME/Library/Application Support/TrybalLite/instance.json" || true
+          echo "--- open it again (should just show the window)"
+          open "Trybal Lite.app"
+          sleep 8
+          screencapture -x ../out/screen2.png || true
+          ps aux | grep -i trybal | grep -v grep || true
+          echo "--- close the window app; the engine should keep running"
+          osascript -e 'quit app "Trybal Lite"' || true
+          sleep 5
+          ps aux | grep -i trybal | grep -v grep || true
+          open "Trybal Lite.app"
+          sleep 10
+          screencapture -x ../out/screen3.png || true
+          cp "$HOME/Library/Application Support/TrybalLite/log.txt" ../out/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-output
+          path: out
