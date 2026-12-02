@@ -25,7 +25,7 @@ jobs:
           name: TrybalLiteWindow
           path: TrybalLiteWindow
   test:
-    if: ${{ inputs.zip_url != '' }}
+    if: ${{ inputs.zip_url != '' && !contains(inputs.zip_url, 'v1.0.24') }}
     runs-on: macos-latest
     steps:
       - name: Download, check and open the app
@@ -64,4 +64,39 @@ jobs:
         if: always()
         with:
           name: test-output
+          path: out
+  upgrade:
+    if: ${{ inputs.zip_url != '' && contains(inputs.zip_url, 'v1.0.24') }}
+    runs-on: macos-latest
+    steps:
+      - name: Install an older copy and let it update itself
+        run: |
+          set -x
+          mkdir -p "$HOME/Apps" out && cd "$HOME/Apps"
+          curl -sSL -o app.zip "${{ inputs.zip_url }}"
+          ditto -x -k app.zip .
+          plutil -p "Trybal Lite.app/Contents/Info.plist" | grep Executable
+          open "Trybal Lite.app"
+          for i in $(seq 1 48); do
+            sleep 10
+            if [ -f "Trybal Lite.app/Contents/MacOS/TrybalLiteWindow" ] && lsappinfo list | grep -q TrybalLiteWindow; then echo "native window after $((i*10))s"; break; fi
+          done
+          sleep 10
+          screencapture -x "$GITHUB_WORKSPACE/out/upgraded.png" || true
+          plutil -p "Trybal Lite.app/Contents/Info.plist" | grep -E "Executable|Version"
+          ls -la "Trybal Lite.app/Contents/MacOS"
+          lsappinfo list | grep -i -B1 -A4 "trybal" || true
+          ps aux | grep -i -E "trybal|chrome" | grep -v grep | cut -c1-200 || true
+          cat "$HOME/Library/Application Support/TrybalLite/log.txt" || true
+          echo "--- open again from Finder's point of view"
+          osascript -e 'quit app "Trybal Lite"' || true
+          sleep 3
+          open "Trybal Lite.app"
+          sleep 10
+          screencapture -x "$GITHUB_WORKSPACE/out/reopened.png" || true
+          lsappinfo list | grep -i -A4 '"Trybal Lite"' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-output
           path: out
